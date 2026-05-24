@@ -14,6 +14,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <map>
 
 constexpr int TERRAIN_GRID = 256;
 constexpr float TERRAIN_WORLD_SIZE = 200.0f;
@@ -40,6 +41,9 @@ public:
     int gridW = TERRAIN_GRID;
     int gridH = TERRAIN_GRID;
     std::vector<CollisionTriangle> collisionTriangles;
+
+    float gridSize = 5.0f;
+    std::map<std::pair<int, int>, std::vector<CollisionTriangle>> spatialGrid;
 
     // Legacy image-heightmap builder. The current game uses OBJ collision below.
     bool build(const char* imgPath) {
@@ -144,6 +148,7 @@ public:
     // Build high-detail collision from the visible island model.
     bool buildCollisionFromObj(const std::string& objPath, float scale) {
         collisionTriangles.clear();
+        spatialGrid.clear();
         std::ifstream file(objPath);
         if (!file) {
             std::cerr << "[Terrain] Failed to open collision OBJ: " << objPath << "\n";
@@ -223,6 +228,18 @@ private:
         tri.maxX = std::max({ a.x, b.x, c.x });
         tri.minZ = std::min({ a.z, b.z, c.z });
         tri.maxZ = std::max({ a.z, b.z, c.z });
+        // Calculate Grid index -> Triangle
+        int minCellX = static_cast<int>(std::floor(tri.minX / gridSize));
+        int maxCellX = static_cast<int>(std::floor(tri.maxX / gridSize));
+        int minCellZ = static_cast<int>(std::floor(tri.minZ / gridSize));
+        int maxCellZ = static_cast<int>(std::floor(tri.maxZ / gridSize));
+
+        for (int cx = minCellX; cx <= maxCellX; ++cx){
+            for (int cz = minCellZ; cz <= maxCellZ; ++cz){
+                spatialGrid[{cx, cz}].push_back(tri);
+            }
+        }
+
         collisionTriangles.push_back(tri);
     }
 
@@ -250,11 +267,19 @@ private:
     }
 
     bool sampleCollisionHeight(float x, float z, float& outHeight, glm::vec3& outNormal) const {
+        // 현 자동차의 좌표 위치 인덱스
+        int cx = static_cast<int>(std::floor(x / gridSize));
+        int cz = static_cast<int>(std::floor(z / gridSize));
+
+        //해당 칸에 등록된 삼각형이 없으면 바로 종료 할수 있도록.?
+        auto it = spatialGrid.find({cx, cz});
+        if (it == spatialGrid.end()) return false;
+
         bool found = false;
         float bestHeight = -std::numeric_limits<float>::infinity();
         glm::vec3 bestNormal(0.0f, 1.0f, 0.0f);
 
-        for (const auto& tri : collisionTriangles) {
+        for (const auto& tri : it->second) {
             if (x < tri.minX || x > tri.maxX || z < tri.minZ || z > tri.maxZ) {
                 continue;
             }

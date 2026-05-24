@@ -8,9 +8,9 @@
 #include <assimp/scene.h>
 #include <assimp/postprocess.h>
 
-#ifndef STB_IMAGE_IMPLEMENTATION
+// #ifndef STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
-#endif
+// #endif
 #include "Shader.h"
 
 #include <iostream>

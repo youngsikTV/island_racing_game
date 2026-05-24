@@ -13,9 +13,10 @@ uniform mat4 view;
 uniform mat4 projection;
 
 void main() {
+    TexCoords = aTexCoords;
     vec4 worldPos = model * vec4(aPos, 1.0);
     FragPos = worldPos.xyz;
     Normal = mat3(transpose(inverse(model))) * aNormal;
-    TexCoords = aTexCoords;
-    gl_Position = projection * view * worldPos;
+
+    gl_Position = projection * view * vec4(FragPos, 1.0);
 }

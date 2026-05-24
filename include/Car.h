@@ -18,16 +18,21 @@ public:
     glm::vec3 position = glm::vec3(0.0f, 0.1f, 0.0f);
     float yaw = 0.0f;
 
-    // Simple arcade physics values. Y motion is handled by terrain collision in main.
+    // --- 기본 물리 변수 ---
     float speed = 0.0f;
-    float maxSpeed = 20.0f;
+    float maxSpeed = 25.0f;         // 기본 최고 속도
     float acceleration = 12.0f;
     float brakeForce = 18.0f;
     float friction = 6.0f;
-    float turnSpeed = 80.0f;
+    float turnSpeed = 75.0f;
     float wheelRoll = 0.0f;
 
-    // The car is intentionally tiny because the island model is scaled to road width.
+    // --- 드리프트용 변수 ---
+    bool isDrifting = false;
+    float driftTurnMultiplier = 1.8f; 
+    float driftFriction = 4.0f;       
+    float visualYawOffset = 0.0f;     
+
     glm::vec3 modelScale = glm::vec3(0.0028f);
 
     void processInput(GLFWwindow* window, float deltaTime) {
@@ -35,33 +40,76 @@ public:
         bool backward = glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS;
         bool left = glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS;
         bool right = glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS;
+        bool boost = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS;
+        bool driftKey = glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
 
+        // 부스트 여부에 따른 가속도와 가상의 목표 최고 속도 세팅
+        float currentAccel = boost ? (acceleration * 2.5f) : acceleration;
+        float targetMaxSpeed = boost ? (maxSpeed * 2.2f) : maxSpeed; 
+
+        // 1. 가속 및 기본 마찰 처리
         if (forward) {
-            speed += acceleration * deltaTime;
+            // 최고 속도 이하일 때만 가속을 더함 (★절대 곱하기(*=) 연산 금지!)
+            if (speed < targetMaxSpeed) {
+                speed += currentAccel * deltaTime;
+            }
         } else if (backward) {
             speed -= brakeForce * deltaTime;
         } else {
-            if (speed > 0.0f) {
-                speed = std::max(0.0f, speed - friction * deltaTime);
-            } else if (speed < 0.0f) {
-                speed = std::min(0.0f, speed + friction * deltaTime);
+            // 자연 감속
+            if (speed > 0.0f) speed = std::max(0.0f, speed - friction * deltaTime);
+            else if (speed < 0.0f) speed = std::min(0.0f, speed + friction * deltaTime);
+        }
+
+        // 2. 드리프트 판정 및 드리프트 감속
+        if (driftKey && speed > maxSpeed * 0.4f && (left || right)) {
+            isDrifting = true;
+            float currentDriftDecel = driftFriction * 15.0f;
+            speed = std::max(0.0f, speed - currentDriftDecel * deltaTime);
+        } else {
+            isDrifting = false;
+        }
+
+        // 3. 부스트 해제 시 부드러운 감속 처리 (Soft Limiter)
+        // 강제로 속도를 반토막 내지 않고, 목표 속도를 초과했을 때 공기 저항으로 제어합니다.
+        if (speed > targetMaxSpeed) {
+            float airDrag = friction * 4.0f; // 일반 마찰보다 4배 강한 저항
+            speed -= airDrag * deltaTime;
+            if (speed < targetMaxSpeed) {
+                speed = targetMaxSpeed;
             }
         }
-        speed = glm::clamp(speed, -maxSpeed * 0.5f, maxSpeed);
 
-        float speedRatio = glm::abs(speed) / maxSpeed;
-        float effectiveTurn = turnSpeed * speedRatio * deltaTime;
-        if (speed < 0.0f) {
-            effectiveTurn = -effectiveTurn;
+        // 후진 속도 상한선
+        if (speed < -maxSpeed * 0.5f) {
+            speed = -maxSpeed * 0.5f;
+        }
+        
+        // ★ 우주 돌파 방지용 절대 물리 상한선 (Hard Limiter 안전장치)
+        float absoluteMaxSpeed = maxSpeed * 2.5f;
+        if (speed > absoluteMaxSpeed) {
+            speed = absoluteMaxSpeed;
         }
 
-        if (left) {
-            yaw += effectiveTurn;
-        }
-        if (right) {
-            yaw -= effectiveTurn;
-        }
+        // 4. 회전 (Turn) 계산 조율
+        // 속도 비율 계산 시 분모를 고정하여 부스트 해제 직후 핸들이 급격하게 도는 현상 방지
+        float speedRatio = glm::clamp(glm::abs(speed) / absoluteMaxSpeed, 0.0f, 1.0f);
+        float currentTurnSpeed = isDrifting ? (turnSpeed * driftTurnMultiplier) : turnSpeed;
+        float effectiveTurn = currentTurnSpeed * speedRatio * deltaTime;
+        if (speed < 0.0f) effectiveTurn = -effectiveTurn;
 
+        if (left) yaw += effectiveTurn;
+        if (right) yaw -= effectiveTurn;
+
+        // 5. 시각적 드리프트 각도 미세 조정 (원하는 대로 8도선으로 축소 완료)
+        float targetVisualYaw = 0.0f;
+        if (isDrifting) {
+            if (left) targetVisualYaw = 8.0f;       
+            else if (right) targetVisualYaw = -8.0f; 
+        }
+        visualYawOffset = glm::mix(visualYawOffset, targetVisualYaw, 8.0f * deltaTime);
+
+        // 6. 최종 위치 이동 반영
         position += getForward() * speed * deltaTime;
 
         constexpr float wheelRadius = 0.065f;
@@ -76,7 +124,10 @@ public:
     glm::mat4 getModelMatrix() const {
         glm::mat4 model = glm::mat4(1.0f);
         model = glm::translate(model, position);
-        model = glm::rotate(model, glm::radians(yaw), glm::vec3(0.0f, 1.0f, 0.0f));
+        
+        float finalVisualYaw = yaw + visualYawOffset;
+        model = glm::rotate(model, glm::radians(finalVisualYaw), glm::vec3(0.0f, 1.0f, 0.0f));
+        
         model = glm::scale(model, modelScale);
         return model;
     }

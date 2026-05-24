@@ -22,6 +22,10 @@ uniform float specularStrength;
 uniform bool discardBlue;
 uniform float discardSeaBelowY;
 
+uniform vec3 fogColor;
+uniform float fogNear;
+uniform float fogFar;
+
 void main() {
     vec4 diffTex = texture(material.texture_diffuse1, TexCoords);
     if (diffTex.a < 0.01) {
@@ -53,5 +57,13 @@ void main() {
 
     // No global gamma/exposure here; keep source textures close to their original color.
     vec3 result = (ambient + diffuse) * diffTex.rgb + specular;
-    FragColor = vec4(clamp(result, 0.0, 1.0), 1.0);
+
+    float dist = length(viewPos - FragPos);
+
+    float fogFactor = (dist - fogNear) / (fogFar - fogNear);
+    fogFactor = clamp(fogFactor, 0.0, 1.0);
+
+    vec3 foggedResult = mix(result, fogColor, fogFactor);
+
+    FragColor = vec4(clamp(foggedResult, 0.0, 1.0), 1.0);
 }
